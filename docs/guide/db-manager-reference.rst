@@ -202,7 +202,10 @@ ClickHouse 交易日分区迁移
 以 ``trade_date`` 为非空业务键的 ClickHouse 表使用交易月分区。其它表的布局不变。
 入库批次、查重及回退以目标表的实际分区为准；修改业务键中的交易日期须按旧键删除和新键写入审计。
 
-使用 ``ch-repartition preview`` 生成清单和令牌。维护账号须有目标库的 ``SYSTEM MERGES`` 权限，
+分区维护入口已迁到 ``betalens-skills-public/betalens-maintenance``；
+使用现有管理器解释器运行
+``python /path/to/betalens-maintenance/scripts/run.py manager --env /external/private.env ch-repartition preview``
+生成清单和令牌。后续 apply/rollback 使用同一技能入口。维护账号须有目标库的 ``SYSTEM MERGES`` 权限，
 库须使用 Atomic。正式执行前排空任务与未完成的回执，启用管理器维护标记并停止外部读写。
 运行 ``ch-repartition apply --token TOKEN --readers-stopped``。执行期间保持维护状态；中断后用相同令牌重试，
 或用 ``ch-repartition rollback --token TOKEN --readers-stopped`` 撤销尚未完成的迁移。

@@ -13,25 +13,15 @@ from .util import dumps
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Betalens DB Manager — 独立数据接入与维护工具")
+    parser = argparse.ArgumentParser(
+        description="Betalens DB Manager — 独立数据接入工具",
+        epilog="专项修复、配置迁移及旧库重建已移至 betalens-skills-public/betalens-maintenance/scripts/run.py manager。",
+    )
     parser.add_argument("--env", type=Path, help="私有环境文件；不依赖研究框架配置")
     commands = parser.add_subparsers(dest="command", required=True)
     monitor = commands.add_parser('monitor',help='独立只读任务监控，不启动 worker 或初始化状态')
     monitor.add_argument('--port',type=int,default=8011)
     commands.add_parser("doctor", help="检查配置、数据库及磁盘")
-    commands.add_parser('migration-preview',help='只读盘点两库物理类型、可空性与待迁移字段，不执行DDL')
-    repartition = commands.add_parser('ch-repartition', help='预检或在维护窗口重建 ClickHouse 交易日分区')
-    repartition.add_argument('action', choices=['preview', 'apply', 'rollback'])
-    repartition.add_argument('--token', help='预检返回的迁移令牌')
-    repartition.add_argument('--readers-stopped', action='store_true', help='确认查询、同步和外部写入已停止')
-    repair=commands.add_parser('mapping-repair',help='预览或发布逐列生产规则和已核对的映射修复；不执行DDL或补写')
-    repair.add_argument('action',choices=['preview','apply'])
-    repair.add_argument('--plan',type=Path,help='预览输出文件或要确认的计划文件')
-    repair.add_argument('--token',help='预览内容令牌；发布必须提供')
-    commands.add_parser('historical-repair-preview',help='只读生成历史错误值及待迁移列的修正建议')
-    credential_scan=commands.add_parser("credentials-audit", help="只读盘点当前配置和任务中的旧凭据位置及迁移建议")
-    credential_scan.add_argument('--max-values',type=int,default=2000000)
-    credential_scan.add_argument('--max-seconds',type=float,default=60)
     schema = commands.add_parser("schema", help="显式结构计划或建库建表")
     schema.add_argument("action", choices=["plan", "apply"])
     schema.add_argument("--token", help="schema plan 输出的结构计划令牌")
@@ -57,26 +47,12 @@ def main(argv=None):
     file.add_argument("--mode", choices=["fill_missing", "refresh_source"], default="fill_missing")
     rollback=commands.add_parser('rollback',help='按任务回退到 before 值')
     rollback.add_argument('job');rollback.add_argument('--targets',nargs='+',choices=['postgres','clickhouse'])
-    rebuild = commands.add_parser("rebuild", help="预览或确认删除旧表并重建统一 canonical 结构")
-    rebuild.add_argument("--dry-run", action="store_true", help="只输出盘点，不执行删除（默认行为）")
-    rebuild.add_argument("--confirm-drop", action="store_true", help="确认删除目标库旧 schema/table")
     services = commands.add_parser("services", help="通过独立模板建立或检查本地数据库容器")
     services.add_argument("action", choices=["up", "status"])
     worker = commands.add_parser("worker"); worker.add_argument("--once", action="store_true")
     serve = commands.add_parser("serve"); serve.add_argument("--port", type=int, default=8010)
     serve.add_argument("--no-worker", action="store_true", help="外部已管理 worker 时使用")
     args = parser.parse_args(argv)
-    if args.command == "credentials-audit":
-        # The normal service constructor seeds YAML and SQLite ledger records.
-        # This command must not initialize it or print configuration exceptions,
-        # which can themselves contain credential values.
-        try:
-            from .credential_audit import audit_credentials
-            print(dumps(audit_credentials(Settings.from_env(args.env),max_values=args.max_values,max_seconds=args.max_seconds)))
-            return 0
-        except Exception:
-            print(dumps({"error": "凭据审计初始化失败；请检查配置路径和权限"}), file=sys.stderr)
-            return 1
     settings = Settings.from_env(args.env)
     if args.command=='monitor':
         import uvicorn
@@ -94,31 +70,6 @@ def main(argv=None):
             from .cache_retention import cleanup_task_caches
             result=cleanup_task_caches(service,job=args.job,dry_run=args.dry_run,retire_rolled_back=args.retire_rolled_back)
         elif args.command == "doctor": result = service.doctor()
-        elif args.command == 'migration-preview':
-            from .deployment_preview import migration_preview
-            result=migration_preview(service)
-        elif args.command == 'ch-repartition':
-            from .ch_repartition import execute, preview
-            if args.action == 'preview':
-                result = preview(service)
-            else:
-                if not args.token or not args.readers_stopped:
-                    raise ValueError('迁移需要预检 --token 和 --readers-stopped')
-                result = execute(service, args.token, rollback=args.action == 'rollback')
-        elif args.command=='mapping-repair':
-            from .config_migration import preview,apply
-            if args.action=='preview':
-                result=preview(service)
-                if args.plan:
-                    from .private import atomic_private
-                    atomic_private(args.plan,dumps(result))
-                    result={k:v for k,v in result.items() if k!='files'}|{'files':[{'path':v['path'],'changes':v['changes']} for v in result['files']],'plan':str(args.plan)}
-            else:
-                if not args.plan or not args.token:raise ValueError('发布需要--plan和--token')
-                result=apply(service,json.loads(args.plan.read_text()),args.token)
-        elif args.command=='historical-repair-preview':
-            from .deployment_preview import historical_repair_preview
-            result=historical_repair_preview(service)
         elif args.command == "schema":
             result = service.schema_plan() if args.action == "plan" else service.initialize(args.token or "")
         elif args.command == "plan":
@@ -136,9 +87,6 @@ def main(argv=None):
         elif args.command == "probe": result = service.probe(args.datasets)
         elif args.command == "query": result = (service.pg if args.target=='postgres' else service.ch).query(args.dataset,args.code,args.start,args.end,args.limit,args.after)
         elif args.command=='rollback':result={'task':service.state.enqueue(args.job,'pipeline_rollback',{'targets':args.targets,'owner':'cli'})}
-        elif args.command == "rebuild":
-            from .migration import rebuild as rebuild_databases
-            result = rebuild_databases(service, args.confirm_drop)
         elif args.command == "services":
             template = Path(__file__).parent / "templates/compose.yaml"
             environment = os.environ.copy()

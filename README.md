@@ -82,3 +82,5 @@ BETALENS_TEST_ENV=/private/credentials.env npx playwright test
 ## 独立开发
 
 使用 Python 3.11 和 Node.js 22：`uv sync --extra test --extra files`，前端在 `frontend/` 执行 `npm ci`、`npm run build`。凭据和运行状态继续位于仓库外。真实数据库与浏览器集成测试必须显式提供隔离配置，测试启动器不再使用本机硬编码路径。
+
+专项修复、历史补库与数据库迁移工具统一位于 `betalens-skills-public/betalens-maintenance`。原 `mapping-repair`、`ch-repartition`、`migration-preview`、`historical-repair-preview`、`credentials-audit` 和 `rebuild` 改用该技能的 `scripts/run.py manager` 入口；使用现有管理器解释器和外部配置。日常提数、审计、提交与回退入口不变。

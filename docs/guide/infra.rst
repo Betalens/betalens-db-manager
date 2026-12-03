@@ -243,7 +243,8 @@ CLI 的 ``run``、``commit``、``validate``、``rollback`` 进入 v2 持久化�
 自动更新已移除；升级禁用旧计划并取消尚未执行的调度操作，保留历史和正在执行的任务。
 任务归档、长期审计和回退证据不再自动到期清理。
 
-``rebuild`` 默认仅预览；``rebuild --confirm-drop`` 明确删除旧表，不是日常初始化或参考表升级命令。
+旧库重建已迁到 ``betalens-skills-public/betalens-maintenance/scripts/run.py manager``；
+在该维护入口下，``rebuild`` 默认仅预览；``rebuild --confirm-drop`` 明确删除旧表，不是日常初始化或参考表升级命令。
 结构和覆盖清单不是数据备份。已有生产数据应纳入清单并预览兼容迁移，不恢复已暂停历史补全。
 
 测试与验收
