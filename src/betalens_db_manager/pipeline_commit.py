@@ -34,7 +34,7 @@ def write_cohorts(pipeline,parent,items,target):
     with registry_context(service.registry),catalog_snapshot(service.registry),target_lock(service,target):
         # Writers consume verified normalized files. Contract checks need the
         # frozen metadata, not the parent's entire growing archive/request graph.
-        request=service._job(parent,True,metadata_only=True)['plan']['request']
+        plan=service._job(parent,True,metadata_only=True)['plan'];request=plan['request']
         for child,_ in items:service._job(child,True,metadata_only=True)
         row_limit=request['commit_batch_rows'];byte_limit=request['commit_batch_bytes']
         # A cached cohort can predate an explicit destination removal. The
@@ -63,6 +63,8 @@ def write_cohorts(pipeline,parent,items,target):
                 identities=[row_key(spec,r) for r in entry['rows']]
                 selected={key:before[key] for key in identities if key in before}
                 comparison=compare(spec,entry['rows'],selected.values(),request['mode'])
+                if plan.get('revision')=='analyst-excel-v1' and comparison['counts']['conflicts']:
+                    raise ValueError(spec.name+': 同一 Excel 来源行的已存业务值不同，请先审计目标数据')
                 stamp=datetime.fromisoformat(now())
                 for change in comparison['changes']:
                     if 'ingested_at' in change['after']:change['after']['ingested_at']=stamp

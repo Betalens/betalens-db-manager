@@ -78,6 +78,11 @@ class DatabaseManagerService(ManagerKernel):
     def _job(self,job,validate=False,*,metadata_only=False):
         item=self.state.job(job,metadata_only=True) if metadata_only else self.state.job(job)
         if item['target']!=self.settings.fingerprint:raise ValueError('任务属于其他数据库配置，请使用原目标或创建新任务')
+        if item['plan'].get('revision')=='analyst-excel-v1':
+            if validate:
+                from .analyst_files import validate_task
+                validate_task(self,item)
+            return item
         if item['plan'].get('revision')=='reference-v1':
             from .reference_service import ReferenceWorkflow
             return ReferenceWorkflow(self).job(job,validate,metadata_only=metadata_only)
@@ -390,6 +395,9 @@ class DatabaseManagerService(ManagerKernel):
 
 
     def _build_canonical(self,item):
+        if item['plan'].get('revision')=='analyst-excel-v1':
+            from .analyst_files import build_rows
+            return build_rows(self,item)
         from .pipeline_options import LIGHT
         from .index_snapshot import resolve_evidence
         item = resolve_evidence(self, item)

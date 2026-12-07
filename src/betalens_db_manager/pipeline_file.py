@@ -10,6 +10,8 @@ def run_file(pipeline,item,commit=False):
     from .files import download_file,verify_file_cache
     from .pipeline import normalize_child
     service=pipeline.s;store=pipeline.store;job=item['id'];request=item['plan']['request']
+    if item['plan'].get('revision')=='analyst-excel-v1':
+        from .analyst_files import download as download_file, verify as verify_file_cache
     service.state.update_job(job,status='running',cancel=0,error=None)
     # Reuse a complete archived source; SHA verification remains part of every
     # normalization and consumption boundary, including a resumed attempt.
@@ -26,6 +28,9 @@ def run_file(pipeline,item,commit=False):
     errors=[]
     if snapshot['rejected']:errors.append({'stage':'normalize','rejected':snapshot['rejected']})
     auto=commit or request['auto_commit']
+    if item['plan'].get('revision')=='analyst-excel-v1' and not auto and not errors:
+        from .analyst_files import audit_preview
+        audit_preview(service,item,snapshot)
     if auto and not errors:
         outcomes=target_lanes(request['targets'],lambda target:pipeline._write(job,job,snapshot,target))
         for outcome in outcomes:

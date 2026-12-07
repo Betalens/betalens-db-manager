@@ -1,0 +1,26 @@
+import React,{useEffect,useState} from 'react';
+import {api,R,Table,Targets} from './ui';
+
+export default function ExcelImport({onCreated}:{onCreated:(id:string)=>void}){
+ const [paths,setPaths]=useState(''),[targets,setTargets]=useState(['postgres','clickhouse']),[report,setReport]=useState<R>(),[plans,setPlans]=useState<R[]>([]),[schema,setSchema]=useState<R[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[accepted,setAccepted]=useState(false),[query,setQuery]=useState<R>({target:'postgres',table:'analyst_forecast_record'}),[rows,setRows]=useState<R>(),[page,setPage]=useState<string|undefined>();
+ const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn();}catch(e:any){setError(e.message);}finally{setBusy(false);}};
+ const invalidate=()=>{setReport(undefined);setAccepted(false);setPlans([]);};
+ useEffect(()=>{setRows(undefined);setPage(undefined);},[JSON.stringify(query)]);
+ const browse=async(after?:string)=>{const args=new URLSearchParams();for(const [k,v] of Object.entries(query))if(k!=='table'&&v&&(query.table==='analyst_forecast_record'||!['code','start','end','organization'].includes(k)))args.set(k,String(v));if(after)args.set('after',after);const result=await api('/query/'+query.table+'?'+args);setRows(result);setPage(result.next);};
+ return <section aria-label="Wind Excel 导入"><h2>Excel 导入 · Wind 机构预测</h2><p>手动选择服务端目录或多个文件，扫描全部工作表。保留每个导出批次及原始行，数值单位待核实；历史可得时间未知。</p>
+ {error&&<div role="alert" className="error">{error}</div>}
+ <label>目录或 Excel 文件路径（每行一个）<textarea aria-label="Excel 文件路径" value={paths} placeholder={String.raw`C:\Users\Janis\Desktop\机构预测大全`} onChange={e=>{setPaths(e.target.value);invalidate();}}/></label>
+ <Targets value={targets} onChange={v=>{setTargets(v);invalidate();}}/>
+ <div className="actions"><button disabled={busy||!targets.length} onClick={()=>run(async()=>{setPlans((await api('/files/schema-plan',{targets})).plans);setSchema([]);})}>预览新表结构</button><button disabled={busy||!paths.trim()||!targets.length} onClick={()=>run(async()=>{setReport(await api('/files/preview',{source_id:'wind_analyst_excel',paths:paths.split('\n').map(s=>s.trim()).filter(Boolean),targets}));setAccepted(false);})}>扫描并预览 Excel</button></div>
+ {plans.length>0&&<><h3>待确认的两库结构操作</h3>{plans.map(p=><details key={p.table} open><summary>{p.table}</summary><Table rows={p.targets}/></details>)}<button disabled={busy} onClick={()=>run(async()=>{const results=[];for(const p of plans)results.push(await api('/tables/schema-apply',{token:p.token}));setSchema(results);setPlans([]);})}>确认执行新表结构计划</button></>}
+ {schema.length>0&&<Table rows={schema}/>}
+ {report&&<><h3>数据审阅</h3><p>{report.files.length} 个文件，{report.sheet_count} 个工作表，{report.rows.toLocaleString()} 条记录，{report.unique_codes.toLocaleString()} 个证券代码。</p><Table rows={report.files.flatMap((f:R)=>f.sheets.map((s:R)=>({文件:f.name,已归档:f.previously_archived,工作表:s.sheet_name,年度:s.forecast_year,请求开始:s.request_start,请求结束:s.request_end,观测开始:s.observed_start,观测结束:s.observed_end,记录数:s.row_count,空行数:s.blank_row_count,质量统计:s.quality})))}/>
+ <Table rows={Object.entries(report.quality).map(([标记,数量])=>({标记,数量}))}/>
+ {report.notes.map((n:string)=><p key={n} className="muted">{n}</p>)}
+ <Table rows={report.files.map((f:R)=>({文件:f.name,与本批次前序文件相同内容行数:Object.values(f.overlap_with_earlier_files||{}).reduce((a:any,b:any)=>a+b,0),跨文件候选键冲突行数:Object.values(f.candidate_conflicts_with_earlier_files||{}).reduce((a:any,b:any)=>a+b,0)}))}/>
+ {report.files.map((f:R)=><details key={f.sha256}><summary>{f.name} · 原始样例与异常定位</summary>{f.sheets.map((s:R)=><details key={s.sheet_name}><summary>{s.sheet_name}</summary><Table rows={s.warning_samples}/><Table rows={s.samples}/></details>)}</details>)}
+ <label><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)}/>已审阅异常及快照限制；创建待提交任务后继续审阅两库差异。</label><button className="primary" disabled={busy||!accepted} onClick={()=>run(async()=>{const task=await api('/files',{preview_token:report.token});onCreated(task.id);})}>创建 Excel 待提交任务</button></>}
+ <details><summary>查询机构预测明细与导出范围</summary><p>默认浏览全部保留批次；评级日、预测日不代表整行数据的历史可得时间。</p><div className="grid"><label>查询表<select aria-label="查询表" value={query.table} onChange={e=>setQuery({...query,table:e.target.value})}><option value="analyst_forecast_record">预测明细</option><option value="analyst_forecast_export">导出范围</option></select></label><label>查询数据库<select aria-label="查询数据库" value={query.target} onChange={e=>setQuery({...query,target:e.target.value})}><option value="postgres">PostgreSQL</option><option value="clickhouse">ClickHouse</option></select></label>{[['code','证券代码'],['start','预测开始日期'],['end','预测结束日期'],['export_id','文件 SHA-256'],['forecast_year','预测基准年度'],['organization','机构原文'],['sheet_name','工作表']].filter(([key])=>query.table==='analyst_forecast_record'||!['code','start','end','organization'].includes(key)).map(([key,label])=><label key={key}>{label}<input aria-label={label} value={query[key]||''} onChange={e=>setQuery({...query,[key]:e.target.value})}/></label>)}</div><button disabled={busy} onClick={()=>run(()=>browse())}>查询机构预测</button>{rows&&<><Table rows={rows.rows}/><button disabled={busy||!page} onClick={()=>run(()=>browse(page))}>下一页明细</button></>}</details>
+ {busy&&<p role="status">正在处理，扫描全部工作表可能需要数分钟…</p>}
+ </section>;
+}

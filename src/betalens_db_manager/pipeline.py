@@ -77,6 +77,10 @@ def _retrieval_rows(key,parts,children,counts):
 def _normalization_items(service,item,max_rows=25000):
     """Large index histories consume complete disjoint retrieval branches."""
     plan=item['plan']
+    if plan.get('revision')=='analyst-excel-v1':
+        for part in item['slices']:
+            yield {**item,'slices':[part]}
+        return
     sw_rows=sum(p['rows'] or 0 for p in item['slices'] if p['dataset']=='sw_daily' and p['status']!='split')
     if sw_rows>100000:
         yield from _snapshot_normalization_items(service,item)
@@ -271,6 +275,9 @@ class Pipeline:
         item=self.s.state.job(job,metadata_only=True)
         observed=ReadOnlyMonitor(self.s.settings).snapshot(job)
         with self.s.state.connect() as conn:
+            if item['plan'].get('revision')=='analyst-excel-v1':
+                preview=conn.execute('SELECT preview FROM jobs WHERE id=?',(job,)).fetchone()[0]
+                item['preview']=json.loads(preview) if preview else None
             packed=json.loads(conn.execute('SELECT plan FROM jobs WHERE id=?',(job,)).fetchone()[0])
             if 'snapshot_ref' in packed:
                 request_rows=conn.execute('''SELECT r.request_hash,p.value FROM job_requests r
@@ -540,7 +547,7 @@ class Pipeline:
         if item['status'] in {'rolled_back','partially_rolled_back','completed'}:raise ValueError('结束或回退的任务不可重新启动')
         if item['plan'].get('pipeline_parent'):raise ValueError('内部批次只能由父任务调度')
         if item['plan'].get('revision')=='reference-v1':return self._run_reference(item,commit)
-        if item['plan'].get('revision')=='file-v2':
+        if item['plan'].get('revision') in {'file-v2','analyst-excel-v1'}:
             from .pipeline_file import run_file
             return run_file(self,item,commit)
         self.s.state.update_job(job,status='running',cancel=0,error=None);self.store.recover(job)

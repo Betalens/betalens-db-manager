@@ -1,9 +1,11 @@
 import React,{useEffect,useMemo,useState} from 'react';
+import ExcelImport from './ExcelImport';
 import {api,dateString,Table,Targets,type R} from './ui';
 import Pagination from './Pagination';
 import {PipelineOptions} from './PipelineControls';
 export default function UpdateRequest({initialTable,onCreated,onNavigate}:{initialTable?:string,onCreated:(job:string)=>void,onNavigate:(page:string,table?:string)=>void}){
  const params=new URLSearchParams(location.search);
+ const [inputKind,setInputKind]=useState(initialTable?.startsWith('analyst_forecast_')?'excel':'api');
  const [tables,setTables]=useState<string[]>(params.get('tables')?.split(',').filter(Boolean)||[initialTable||'market_daily_raw']);
  const [catalog,setCatalog]=useState<R[]>([]),[sources,setSources]=useState<R[]>([]),[config,setConfig]=useState<R>({}),[search,setSearch]=useState('');
  const [targets,setTargets]=useState(['postgres','clickhouse']),[assets,setAssets]=useState(['stock','fund','index']),[source,setSource]=useState(''),[codes,setCodes]=useState('');
@@ -19,7 +21,8 @@ export default function UpdateRequest({initialTable,onCreated,onNavigate}:{initi
  const dynamicIncludes=(endpoint:string)=>(compiled?.request_estimate?.security_expansion_endpoints||[]).includes(endpoint);
  const summaries=useMemo(()=>{const grouped:R={};for(const r of compiled?.requests||[]){const key=r.source_id+':'+r.endpoint;grouped[key]??={source_id:r.source_id,endpoint:r.endpoint,requests:0};grouped[key].requests++;}return Object.values(grouped).map((r:any)=>{const policy=compiled?.retrieval_policies?.[r.source_id+':'+r.endpoint];return {来源:r.source_id,接口:r.endpoint,初始请求数:r.requests,请求页大小:policy?.row_limit,获取策略:policy?.mode==='offset'||policy?.mode==='offset_probe'?'分页至空页':dynamicIncludes(r.endpoint)?'逐证券历史查询':'日期或范围分区',每分钟上限:policy?.effective_rpm??policy?.endpoint_rpm};});},[compiled]);
  const valid=tables.length>0&&targets.length>0&&assets.length>0&&start<=end;
- return <div className="workspace-page update-workspace">{error&&<div role="alert" className="error">{error}</div>}<section><h2>1 · 指定请求参数</h2><p className="muted">同一组表更新到全部勾选的数据库。创建任务后进入详情页，点击启动后才会下载。</p>
+ if(inputKind==='excel')return <div className="workspace-page update-workspace"><div className="actions"><button onClick={()=>setInputKind('api')}>API 更新</button><button disabled>Excel 导入</button></div><ExcelImport onCreated={onCreated}/></div>;
+ return <div className="workspace-page update-workspace"><div className="actions"><button disabled>API 更新</button><button onClick={()=>setInputKind('excel')}>Excel 导入</button></div>{error&&<div role="alert" className="error">{error}</div>}<section><h2>1 · 指定请求参数</h2><p className="muted">同一组表更新到全部勾选的数据库。创建任务后进入详情页，点击启动后才会下载。</p>
  <fieldset className="table-picker"><legend>更新本地表 · 已选 {tables.length} 张</legend><div className="workspace-toolbar"><input aria-label="搜索更新表" value={search} placeholder="搜索表名或中文名称" onChange={e=>setSearch(e.target.value)}/><button onClick={()=>setTables([...new Set([...tables,...visible.map(t=>t.name)])])}>全选当前筛选</button><button onClick={()=>setTables([])}>清空选择</button></div><div className="table-picker-options">{visible.map(t=><label key={t.name}><input aria-label={'更新表 '+t.name} type="checkbox" checked={tables.includes(t.name)} onChange={e=>setTables(e.target.checked?[...tables,t.name]:tables.filter(n=>n!==t.name))}/><span>{t.zh_name}<code>{t.name}</code></span></label>)}</div></fieldset>
  <div className="selected-chips">{tables.map(name=><button key={name} title="移除此表" onClick={()=>setTables(tables.filter(n=>n!==name))}>{catalog.find(t=>t.name===name)?.zh_name||name} ×</button>)}</div>
  <h3>目标数据库</h3><Targets value={targets} onChange={setTargets}/>

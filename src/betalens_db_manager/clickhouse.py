@@ -186,8 +186,11 @@ class ClickHouse:
         return compare_rows(spec, rows, list(existing.values()), mode)
 
 
-    def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None) -> dict:
+    def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, *, filters: dict | None = None) -> dict:
         spec = canonical(name); conditions = []
+        for key,value in (filters or {}).items():
+            if key not in {'export_id','forecast_year','organization','sheet_name'} or key not in columns(spec):raise ValueError('不支持的查询筛选字段')
+            conditions.append(f'`{key}`={self._literal(value)}')
         offset = int(after or 0)
         if offset < 0: raise ValueError("分页位置无效")
         if code and "security_code" in columns(spec): conditions.append(f"`security_code`={self._literal(code)}")

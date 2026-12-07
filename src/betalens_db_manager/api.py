@@ -176,8 +176,24 @@ def create_app(service: DatabaseManagerService | None = None) -> FastAPI:
         if target not in {'postgres','clickhouse'}:raise ValueError('目标库无效')
         return response(daily_gaps(service.pg if target=='postgres' else service.ch,table,code,start,end))
 
+    @app.post('/api/files/schema-plan')
+    def file_schema_plan(payload: dict = Body(...)):
+        from .analyst_excel import register, EXPORT, RECORD
+        from .analyst_files import _targets
+        targets=_targets(payload.get('targets',['postgres','clickhouse']))
+        register(service)
+        return response({'plans':[service.schema.plan(name,targets) for name in (EXPORT,RECORD)]})
+
+    @app.post('/api/files/preview')
+    def files_preview(payload: dict = Body(...)):
+        from .analyst_files import preview
+        return response(preview(service,payload))
+
     @app.post("/api/files")
     def files(payload: dict = Body(...)):
+        if 'preview_token' in payload:
+            from .analyst_files import create_task
+            return response(create_task(service,payload['preview_token']))
         from .files import import_file
         return response(import_file(service, payload["dataset"], Path(payload["path"]), payload.get("column_map"), payload.get("mode", "fill_missing"), payload.get("encoding", "utf-8-sig"), payload.get("targets"),defer=True))
 
@@ -202,6 +218,9 @@ def create_app(service: DatabaseManagerService | None = None) -> FastAPI:
         from .catalog import dataset as source_dataset
         from .mapping import all_source_mappings
         item=service._job(job); samples=[]; conversions=[];fields=[]
+        if item['plan'].get('revision') == 'analyst-excel-v1':
+            from .analyst_files import source_preview as excel_source_preview
+            return response(excel_source_preview(service,item,dataset,limit))
         mappings={}
         for mapping in all_source_mappings():mappings.setdefault((mapping['source_endpoint'],mapping['source_field']),mapping)
         for part in item['slices']:
@@ -299,7 +318,13 @@ def create_app(service: DatabaseManagerService | None = None) -> FastAPI:
         return StreamingResponse(generate(), media_type="text/event-stream")
 
     @app.get("/api/query/{dataset}")
-    def query(dataset: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, target: str = "postgres"):
+    def query(dataset: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, target: str = "postgres", export_id: str | None = None, forecast_year: int | None = None, organization: str | None = None, sheet_name: str | None = None):
+        filters={k:v for k,v in dict(export_id=export_id,forecast_year=forecast_year,organization=organization,sheet_name=sheet_name).items() if v is not None}
+        if filters:
+            from .analyst_excel import EXPORT,RECORD
+            if dataset not in {EXPORT,RECORD}:raise ValueError('批次筛选仅适用于机构预测表')
+            if target not in {'postgres','clickhouse'}:raise ValueError('目标库无效')
+            return response((service.pg if target=='postgres' else service.ch).query(dataset,code,start,end,limit,after,filters=filters))
         from .reference_contracts import TABLES, MODULE_TABLE
         if dataset in TABLES:
             from .reference_service import ReferenceWorkflow

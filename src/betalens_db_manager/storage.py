@@ -298,9 +298,12 @@ class Postgres:
         existing = self._fetch_existing(cur, spec, rows)
         return compare_rows(spec, rows, list(existing.values()), mode)
 
-    def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None) -> dict:
+    def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, *, filters: dict | None = None) -> dict:
         spec = canonical(name)
         conditions, params = [], []
+        for key,value in (filters or {}).items():
+            if key not in {'export_id','forecast_year','organization','sheet_name'} or key not in columns(spec):raise ValueError('不支持的查询筛选字段')
+            conditions.append(sql.SQL('{}=%s').format(sql.Identifier(key)));params.append(value)
         if code and "security_code" in columns(spec): conditions.append(sql.SQL("security_code=%s")); params.append(code)
         if start and "event_date" in columns(spec): conditions.append(sql.SQL("event_date >= %s")); params.append(parse_date(start))
         if end and "event_date" in columns(spec): conditions.append(sql.SQL("event_date <= %s")); params.append(parse_date(end))

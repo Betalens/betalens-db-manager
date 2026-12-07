@@ -37,6 +37,9 @@ def main():
                 task,_=seed_missing_archive(s);initialize(s);value={'id':task['id']}
             elif path.path=='/assert-empty':
                 with registry_context(s.registry):value={'pg':len(s.pg.query('browser_prices',start='2026-10-13',end='2026-10-13')['rows']),'ch':len(s.ch.query('browser_prices',start='2026-10-13',end='2026-10-13')['rows'])}
+            elif path.path=='/analyst-source':
+                from test_analyst_excel import workbook
+                value={'path':str(workbook(root/'analyst-source.xlsx'))}
             elif path.path=='/audit-sync-fault':
                 from psycopg2 import sql
                 assert settings.pg_database.startswith('browser_test_')

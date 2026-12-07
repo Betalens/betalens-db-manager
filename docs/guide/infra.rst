@@ -260,3 +260,48 @@ CLI 的 ``run``、``commit``、``validate``、``rollback`` 进入 v2 持久化�
      betalens-db-manager/.venv/bin/python -m pytest betalens-db-manager/tests/test_reference_storage.py -q
 
 旧版生产验收脚本已退役。新版验收使用 v2、文件和参考域测试的隔离数据库；生产任务使用显式计划和启动入口。
+
+Wind 机构预测 Excel
+------------------
+
+在“更新与审计 → Excel 导入”输入服务端目录或多个 XLSX 路径（每行一个）。
+WSL 服务接受 Windows 盘符路径；目录只读取当前层非临时 XLSX 文件，不监控或定时导入。
+先预览并确认新表结构，再扫描全部工作表，审阅数量、查询与观测日期、样例和质量标记。
+创建任务后后台生成标准化缓存和双库差异；在任务详情“缓存与写入审计”查看后，
+点击“提交标准化缓存”。两库独立写入、读回核验、保留回执，可重试失败库及按任务回退。
+
+来源实例为 ``wind_analyst_excel``，传输类型是 ``file``，供应商审计字段为 ``wind``；
+文件导入不要求或配置 Wind API。新增以下两张登记表，两库合同相同：
+
+* ``analyst_forecast_export``：文件 SHA-256 × 工作表，保存首次文件名、预测基准年度、
+  源查询范围、实际观测范围、有效行与空行数、元数据、双层表头、质量统计和解析版本。
+* ``analyst_forecast_record``：39 个源字段（仅 ``wind_code`` 改名为 ``security_code``），
+  加文件、工作表、Excel 物理行号、年度、来源行 ID、内容哈希、质量标记及通用审计字段。
+  主键为 ``(security_code, event_date, record_id)``；``event_date`` 等于 ``eps_date``。
+
+``record_id`` 由来源实例、文件内容 SHA-256、工作表及物理行号生成。
+同一文件改名重导不会新增业务行；不同文件批次保留各自记录，不按脱敏机构或日期去重。
+相同来源行出现不同已存业务值会阻断写入。批次扫描显示本次选择文件间的内容重合与候选键冲突，
+该统计不等于与全部历史已入库批次的去重审计。
+
+第 1—7 行读取源元数据，第 8 行按英文字段名映射，第 9 行校验中文标签，第 10 行起读取数据。
+字段新增、缺失、重复、无效代码、必需字段缺失、日期异常、公式、Excel 错误值及数值越界阻断导入。
+``identity_masked``、``duplicate_content``、``candidate_key_conflict``、``extreme_ratio``、
+``date_disagreement`` 和 ``date_outside_request`` 是保留原行的质量标记。
+重复及候选键冲突标记只施加在工作表中后续遇到的行，统计是标记行数，不能视为完整冲突组大小。
+
+所有数值直接读取 XML 数字原文，使用 PG ``numeric(38,20)`` / CH ``Decimal(38,20)``，
+单位待核实，保留 NULL、负值和极端比率，不自动缩放。``forecast_year`` 明确 Y；
+``y1a/ye/y1e`` 分别保留源端 Y−1 实际、Y 预测和 Y+1 预测。
+名称、行业和最新收盘价是导出快照，源日期不能证明整行历史可得性；``available_at`` 保留 NULL。
+请求结束日也不证明实际覆盖截止日。此流程提供原始明细存储和查询，不生成一致预期。
+
+原始 Excel 永久保存在
+``<state_dir>/source-library/wind_analyst_excel/<SHA-256>/source.xlsx``，
+首次来源清单同目录保存。任务下载缓存清理和回退不会删除这些原件。
+预览、任务和提交边界核验文件哈希、解析版本及表合同；归档分片及元数据均有完整性凭证。
+
+接口为 ``POST /api/files/schema-plan``、``POST /api/files/preview``（``paths/targets``），
+及 ``POST /api/files``（``preview_token``）。原单文件 ``dataset/path/column_map`` 入口保留。
+``GET /api/query/analyst_forecast_record`` 支持 ``target/code/start/end/export_id/forecast_year/organization/sheet_name``；
+导出表支持 ``target/export_id/forecast_year/sheet_name``，网页提供对应筛选和分页。
