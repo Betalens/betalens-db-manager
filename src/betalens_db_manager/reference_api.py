@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import Body
-from .reference_contracts import TABLES, MODULE_TABLE, CONTRACT_HASH, LOGICAL_KEYS, SOURCE_MAPPINGS
+from .reference_contracts import TABLES, MODULE_TABLE, SCHEMA_CONTRACT_HASH, LOGICAL_KEYS, SOURCE_MAPPINGS
 from .reference_service import ReferenceWorkflow
 from .util import digest, now
 
@@ -21,31 +21,31 @@ def schema_preview(service, targets=None):
                 ddl=f'CREATE TABLE IF NOT EXISTS "{service.settings.pg_schema}"."{name}" ('+', '.join(columns)+')'
             else:ddl=service.ch.ddl(spec)
             statements.append({'target':target,'table':name,'zh_name':spec.zh_name,'ddl':ddl,'action':'create_if_absent'})
-    result={'targets':targets,'target_fingerprint':service.settings.fingerprint,'contract_hash':CONTRACT_HASH,'statements':statements,'destructive':False}
+    result={'targets':targets,'target_fingerprint':service.settings.fingerprint,'contract_hash':SCHEMA_CONTRACT_HASH,'statements':statements,'destructive':False}
     result['token']=digest(result)
     service.state.ledger_put('reference_schema_preview',result['token'],result)
     return result
 
 
 def table_list(service):
+    """List deployment metadata without loading or verifying historical data."""
     rows=[]
     for target in ('postgres','clickhouse'):
         try:
-            store=ReferenceWorkflow(service).store(target);snapshot=store.snapshot(audit=True)
+            store=ReferenceWorkflow(service).store(target)
             deployed={name:store._exists(name) for name in TABLES}
             error=None
-        except Exception as exc:snapshot={'rows':[],'heads':{},'events':[]};deployed={};error=service.safe_error(exc)
+        except Exception as exc:deployed={};error=service.safe_error(exc)
         for module,name in MODULE_TABLE.items():
-            spec=TABLES[name];history=[r for r in snapshot['rows'] if r.get('module')==module]
-            visible=[r for r in history if snapshot['heads'].get(r['scope_id'])==r['revision_id']]
-            dates=[str(r['event_date']) for r in visible if r.get('event_date')]
+            spec=TABLES[name]
             rows.append({'table':name,'zh_name':spec.zh_name,'description':spec.description,'grain':spec.grain,
                 'target':target,'module':module,'keys':list(spec.keys),'fields':len(spec.fields),'version':spec.hash,
                 'logical_keys':LOGICAL_KEYS[module],'columns':list(spec.fields),'source_mappings':SOURCE_MAPPINGS[module],
                 'status':'unavailable' if error else 'ready' if deployed.get(name) else 'not_deployed',
-                'error':error,'rows':len(visible),'history_rows':len(history),'trusted_scopes':sum(s['module']==module and snapshot['heads'].get(s['scope_id'])==s['revision_id'] for s in snapshot.get('scopes',[])),
-                'first_date':min(dates) if dates else None,'last_date':max(dates) if dates else None,
-                'last_ingested_at':max((r['ingested_at'] for r in history),default=None),
+                # None means unchecked, never empty or business-complete. Trust
+                # decisions remain with explicit bounded snapshot/check APIs.
+                'error':error,'rows':None,'history_rows':None,'trusted_scopes':None,
+                'first_date':None,'last_date':None,'last_ingested_at':None,'coverage_checked':False,
                 'last_checked_at':now(),'lifecycle':'available' if deployed.get(name) else 'pending_deployment',
                 'sources':['tushare'],'append_only':True,'integrity_url':'/integrity'})
     return rows
@@ -68,7 +68,7 @@ def install_routes(app,service,response):
     def apply_schema(payload:dict=Body(...)):
         plans=service.state.ledger_rows('reference_schema_preview')
         plan=next((p for p in plans if p['token']==payload.get('token')),None)
-        if not plan or plan['target_fingerprint']!=service.settings.fingerprint or plan['contract_hash']!=CONTRACT_HASH:
+        if not plan or plan['target_fingerprint']!=service.settings.fingerprint or plan['contract_hash']!=SCHEMA_CONTRACT_HASH:
             raise ValueError('结构确认已过期，请重新预览')
         if payload.get('targets') and payload['targets']!=plan['targets']:raise ValueError('目标库与预览不一致')
         results=[]

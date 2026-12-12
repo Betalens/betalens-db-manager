@@ -63,6 +63,70 @@ def calendar_scope(day='2026-10-20', exchange='SSE', is_open=1):
             'evidence': {'full_response': True}, 'dependencies': []}
 
 
+@pytest.mark.parametrize('target', ['postgres', 'clickhouse'])
+@pytest.mark.parametrize('module', ['calendar', 'industry'])
+def test_independent_publication_never_scans_all_reference_scopes(target, module):
+    class BoundedStore(MemoryStore):
+        def _rows(self, spec, conn=None, revision_id=None, selection=None):
+            if spec.name == 'reference_scope' and revision_id is None and selection is None:
+                raise AssertionError('unbounded historical scope read')
+            return super()._rows(spec, conn, revision_id, selection)
+
+    store = BoundedStore(target)
+    scope = calendar_scope() if module == 'calendar' else {
+        'scope_id': 'SW2021:000001.SZ:1', 'module': 'industry',
+        'selector': {'security_code': '000001.SZ', 'scheme_code': 'SW2021', 'level': 1},
+        'rows': [], 'complete': True, 'dependencies': [],
+    }
+    store.stage(revision(module=module), [scope])
+    assert store.publish('r1', {scope['scope_id']: None})['status'] == 'published'
+    assert store.verify('r1')['verified']
+
+
+def test_bounded_publication_still_verifies_whole_competing_revision():
+    store = MemoryStore()
+    first, outside = calendar_scope(), calendar_scope('2026-10-21')
+    store.stage(revision('old'), [first, outside])
+    store.publish('old', {s['scope_id']: None for s in (first, outside)})
+    store.stage(revision('new'), [first])
+    for row in store.tables[MODULE_TABLE['calendar']]:
+        if row['revision_id'] == 'old' and row['scope_id'] == outside['scope_id']:
+            row['is_open'] = 0
+    with pytest.raises(ValueError, match='版本头已变化'):
+        store.publish('new', {first['scope_id']: 'old'})
+
+
+def test_scope_discovery_reads_only_identities_then_full_verified_manifests():
+    calls=[]
+    class Store(MemoryStore):
+        def _rows(self,spec,conn=None,revision_id=None,selection=None):
+            if spec.name=='reference_scope':calls.append((tuple(f['name'] for f in spec.fields),selection))
+            return super()._rows(spec,conn,revision_id,selection)
+    store=Store();scoped=calendar_scope()
+    store.stage(revision(),[scoped]);store.publish('r1',{scoped['scope_id']:None})
+    calls.clear()
+    assert store.snapshot(scope_ids=[scoped['scope_id']])['heads']=={scoped['scope_id']:'r1'}
+    assert calls[0][0]==('revision_id','scope_id') and calls[0][1][0]=='scope_id'
+    assert any('payload' in fields and selection[0]=='revision_id' for fields,selection in calls[1:])
+
+
+def test_explicit_publication_dependencies_keep_cross_scope_verification():
+    store = MemoryStore()
+    base = calendar_scope('2026-10-19')
+    store.stage(revision('base'), [base])
+    store.publish('base', {base['scope_id']: None})
+    dependent = calendar_scope()
+    dependent['dependencies'] = [{'revision_id': 'base', 'scope_id': base['scope_id']}]
+    store.stage(revision('dependent'), [dependent])
+    store.publish('dependent', {dependent['scope_id']: None})
+    later = calendar_scope('2026-10-21')
+    later['dependencies'] = dependent['dependencies']
+    store.stage(revision('later'), [later])
+    store.revoke('base', 'rollback-base')
+    with pytest.raises(ValueError, match='依赖版本未可信发布或已撤销'):
+        store.publish('later', {later['scope_id']: None})
+
+
 def test_industry_quality_correction_checks_scope_heads_and_preserves_other_modules():
     store=MemoryStore()
     store.stage(revision('calendar'),[calendar_scope()]);store.publish('calendar',{'SSE:2026-10-20':None})

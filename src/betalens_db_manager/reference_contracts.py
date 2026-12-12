@@ -61,16 +61,41 @@ for spec in [
         _f('parse_status','text','时段解析状态'), _f('parse_reason','text','解析说明'),
         _f('raw_record','text','源记录'),
     ]),
+    _table('stock_trading_events_versions', '确认交易事件版本', '市场×月份内确认的交易限制事件', [
+        _f('security_code','text','股票代码',nullable=False),
+        _f('event_type','text','事件类型',nullable=False),
+        _f('valid_from','date','生效日（含）',nullable=False),
+        _f('valid_to','date','失效日（不含）'),
+        _f('raw_timing','text','原始时段；空值不证明整日'),
+        _f('confirmation_basis','text','确认依据',nullable=False),
+        _f('event_payload','text','事件业务内容'),
+    ]),
+    _table('stock_trade_status_intervals_versions', '治理交易状态区间版本', '市场×月份内互不重叠的股票状态区间', [
+        _f('security_code','text','股票代码',nullable=False),
+        _f('valid_from','date','生效日（含）',nullable=False),
+        _f('valid_to','date','失效日（不含）',nullable=False),
+        _f('is_tradable','integer','交易状态 -1/0/1/NULL'),
+        _f('reason','text','状态原因',nullable=False),
+        _f('anchor_date','date','连续停牌锚点'),
+        _f('continuation_eligible','integer','可否延续停牌',nullable=False),
+        _f('list_date','date','上市日'), _f('delist_date','date','退市日'),
+        _f('rule_version','text','治理规则版本',nullable=False),
+        _f('input_digest','text','输入内容哈希',nullable=False),
+    ]),
 ]:
     TABLES[spec.name] = spec
 
 MODULE_TABLE = {'industry':'stock_industry_membership_versions',
                 'calendar':'trade_calendar_versions',
                 'suspension':'stock_suspension_intervals_versions'}
+MODULE_TABLE.update(trading_events='stock_trading_events_versions',
+                    trade_status='stock_trade_status_intervals_versions')
 
 LOGICAL_KEYS = {'calendar':['exchange','trade_date'],
                 'industry':['security_code','scheme_code','level','industry_code','valid_from','valid_to'],
                 'suspension':['security_code','trade_date','source_record_hash','start_at','end_at']}
+LOGICAL_KEYS.update(trading_events=['security_code','event_type','valid_from','valid_to','source_record_hash'],
+                    trade_status=['security_code','valid_from','valid_to'])
 # Declarative provenance for the fixed, versioned reference processors. Source
 # fields are selected by name; raw_record preserves the complete source event.
 SOURCE_MAPPINGS = {
@@ -86,4 +111,13 @@ SOURCE_MAPPINGS = {
                     'suspend_type':'suspend_type','suspend_timing':'raw_timing'},
                     'rule':'上海时区解析为 UTC 左闭右开；无法解析保留原文及未知状态'}],
 }
-CONTRACT_HASH = digest({name:spec.as_dict() for name,spec in TABLES.items()})
+SOURCE_MAPPINGS.update(trading_events=[{'endpoint':'governed_events','fields':{},
+    'rule':'确认事件直接纳入统一治理；保留真实下载时间'}],
+    trade_status=[{'endpoint':'governed_trade_status','fields':{},
+    'rule':'历史生效日 PIT；仅可信发布的状态事实'}])
+# Extending the contract must not invalidate existing unrelated reference jobs.
+CONTRACT_HASH = digest({name:spec.as_dict() for name,spec in TABLES.items()
+                       if name not in {MODULE_TABLE['trading_events'], MODULE_TABLE['trade_status']}})
+GOVERNANCE_CONTRACT_HASH = digest({m:TABLES[MODULE_TABLE[m]].as_dict()
+                                 for m in ('trading_events','trade_status')})
+SCHEMA_CONTRACT_HASH = digest({name:spec.as_dict() for name,spec in TABLES.items()})

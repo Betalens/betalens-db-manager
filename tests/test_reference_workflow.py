@@ -151,7 +151,10 @@ def test_reference_routes_preserve_preview_confirm_boundary(tmp_path,monkeypatch
         check=client.post('/api/integrity/check',json=request())
         assert check.status_code==200 and not check.json()['results']['postgres']['complete']
         preview=client.post('/api/reference/schema/preview',json={}).json()
-        assert not calls and len(preview['statements'])==12 and not preview['destructive']
+        from betalens_db_manager.reference_contracts import TABLES
+        from betalens_db_manager.reference_storage import METADATA
+        assert not calls and len(preview['statements'])==2*(len(TABLES)+len(METADATA)) and not preview['destructive']
+        assert {'stock_trading_events_versions','stock_trade_status_intervals_versions'} <= {s['table'] for s in preview['statements']}
         assert client.post('/api/reference/schema/apply',json={'token':'bad'}).status_code==409
         assert not calls
         applied=client.post('/api/reference/schema/apply',json={'token':preview['token']})

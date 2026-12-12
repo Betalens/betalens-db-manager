@@ -31,7 +31,7 @@ def normalize_request(value):
     out = deepcopy(value)
     if out.get('pipeline_version')==2:out.update(options(out))
     for key,default,valid in (
-        ('modules',list(MODULE_TABLE),set(MODULE_TABLE)),
+        ('modules',['industry','calendar','suspension'],{'industry','calendar','suspension'}),
         ('targets',['postgres','clickhouse'],{'postgres','clickhouse'}),
         ('exchanges',['SSE','SZSE','BSE'],{'SSE','SZSE','BSE'}),
         ('schemes',['SW2021','CITICS'],{'SW2021','SW2014','CITICS'}),

@@ -14,7 +14,8 @@ from betalens_db_manager.state import State
 
 def test_mapping_registration_batches_all_tables_without_reading_plan_under_write_lock(tmp_path,monkeypatch):
     s=manager(tmp_path)
-    plan=s.compile({'pipeline_version':2,'tables':list(s.registry.catalog()),'start_date':'2005-01-01','end_date':'2026-10-27'})
+    tables=[name for name in s.registry.catalog() if name not in {'trade_status_daily','trade_status_context'}]
+    plan=s.compile({'pipeline_version':2,'tables':tables,'start_date':'2005-01-01','end_date':'2026-10-27'})
     item=s.state.create_job(plan,s.settings.fingerprint)
     original=s.state.connect;transactions=[]
     @contextmanager

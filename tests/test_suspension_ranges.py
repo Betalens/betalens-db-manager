@@ -108,7 +108,7 @@ def test_bulk_empty_proofs_share_calendar_and_queries_across_securities():
     assert len(dumps({'scopes': scopes, 'pool': pool})) < len(dumps(daily_scopes(req, sources)))
 
 
-def test_new_plans_stop_dense_derivation_but_preserve_legacy_plan_behavior(tmp_path, monkeypatch):
+def test_new_and_old_quote_plans_do_not_generate_trusted_daily_facts(tmp_path, monkeypatch):
     from test_manager import manager
     from betalens_db_manager.canonical import registry_context, canonical
     from betalens_db_manager.pipeline_options import light_normalization
@@ -117,10 +117,15 @@ def test_new_plans_stop_dense_derivation_but_preserve_legacy_plan_behavior(tmp_p
     monkeypatch.setattr(service.ch, 'query', lambda *args, **kwargs: {'rows': [], 'next': None})
     req = {'tables': ['trade_status_daily'], 'source_id': 'tushare', 'endpoints': ['suspend_d'],
            'asset_types': ['stock'], 'codes': ['000001.SZ'], 'start_date': '2026-10-20', 'end_date': '2026-10-20'}
-    job = service.plan(req)
+    governed=service.plan({k:v for k,v in req.items() if k!='endpoints'})
+    assert governed['plan']['revision']=='trade-status-v1'
+    # Reconstruct a frozen pre-governance plan to exercise its retained reader.
+    job = service.plan({**req,'tables':['market_daily_raw'],'endpoints':['daily']})
+    job['plan']['request']['tables']=['trade_status_daily']
+    job['plan']['status_storage']='sparse-v2'
     job['plan']['request']['datasets'] = ['daily', 'suspend_d']
     assert job['plan']['status_storage'] == 'sparse-v2'
-    assert not any(r['endpoint'] == 'daily' for r in job['plan']['requests'])
+    assert not any(r['endpoint'] == 'daily' for r in governed['plan']['requests'])
     stamp = '2026-10-21T00:00:00+00:00'
     with registry_context(service.registry), light_normalization():
         raw = service._canonical_record(canonical('market_daily_raw'),
@@ -130,7 +135,7 @@ def test_new_plans_stop_dense_derivation_but_preserve_legacy_plan_behavior(tmp_p
         assert not tables.get('trade_status_daily')
         legacy = deepcopy(job);legacy['plan'].pop('status_storage')
         tables, _ = service._assemble_canonical(legacy, {'market_daily_raw': [raw]}, {}, [], [date(2026, 10, 20)], stamp)
-        assert tables['trade_status_daily'][0]['status_code'] == 'QUOTE_PRESENT'
+        assert not tables.get('trade_status_daily')
 
 
 def test_workflow_audits_and_publishes_compact_evidence_with_overlap_protection(tmp_path, monkeypatch):

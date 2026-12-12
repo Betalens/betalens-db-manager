@@ -326,16 +326,23 @@ def create_app(service: DatabaseManagerService | None = None) -> FastAPI:
             if target not in {'postgres','clickhouse'}:raise ValueError('目标库无效')
             return response((service.pg if target=='postgres' else service.ch).query(dataset,code,start,end,limit,after,filters=filters))
         from .reference_contracts import TABLES, MODULE_TABLE
+        if dataset in {'trade_status_daily', 'trade_status_context'}:
+            if target not in {'postgres', 'clickhouse'}:raise ValueError('目标库无效')
+            db=service.pg if target=='postgres' else service.ch
+            return response(dict(db.query(dataset,code,start,end,limit,after), trusted_only=True))
         if dataset in TABLES:
             from .reference_service import ReferenceWorkflow
             from .util import parse_date
-            snapshot=ReferenceWorkflow(service).store(target).snapshot()
             module=next(k for k,v in MODULE_TABLE.items() if v==dataset)
+            if module in {'trade_status','trading_events'}:
+                from .trade_status_query import query as governed_query
+                return response(governed_query(service,target,module,code,start,end,limit,after))
+            snapshot=ReferenceWorkflow(service).store(target).snapshot()
             rows=[r for r in snapshot['rows'] if r.get('module')==module]
             if code:rows=[r for r in rows if r.get('security_code')==code]
             # Industry intervals are selected by overlap, never valid_from alone.
-            if module=='industry':
-                if start:rows=[r for r in rows if r.get('valid_to') is None or str(r['valid_to'])>=str(parse_date(start))]
+            if module in {'industry','trade_status','trading_events'}:
+                if start:rows=[r for r in rows if r.get('valid_to') is None or (str(r['valid_to'])>=str(parse_date(start)) if module=='industry' else str(r['valid_to'])>str(parse_date(start)))]
                 if end:rows=[r for r in rows if r.get('valid_from') is None or str(r['valid_from'])<=str(parse_date(end))]
             else:
                 if start:rows=[r for r in rows if r.get('event_date') and str(r['event_date'])>=str(parse_date(start))]

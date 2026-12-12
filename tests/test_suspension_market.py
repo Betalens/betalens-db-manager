@@ -61,7 +61,7 @@ def test_retired_compatibility_table_blocks_cached_writes_and_inverse(tmp_path):
         c.execute("INSERT INTO ledger VALUES ('suspension_retirement','active','{}')")
     db=SimpleNamespace(settings=SimpleNamespace(state_dir=tmp_path))
     spec=SimpleNamespace(name='trade_status_daily')
-    with pytest.raises(NeedsReconciliation,match='只读兼容表'):_assert_not_retired(db,spec)
+    with pytest.raises(NeedsReconciliation,match='旧交易状态写入路径已退役'):_assert_not_retired(db,spec)
     state=SimpleNamespace(ledger_get=lambda table,key:{'active':True})
     with pytest.raises(NeedsReconciliation):_assert_not_retired(db,spec,state)
     _assert_not_retired(db,SimpleNamespace(name='stock_daily'),state)

@@ -1,6 +1,7 @@
 """Batch writers with frozen intent, native value verification and exact inverses."""
 import io,uuid
 import pyarrow as pa
+from contextvars import ContextVar
 from psycopg2 import sql
 from .canonical import CanonicalTable
 from .comparison import typed,row_hash,row_key
@@ -8,6 +9,8 @@ from .commit_protocol import manifest_rows,remaining_changes,TargetConflict,Need
 from .ch_partition import layout,live_partition,month_id
 from .pipeline_cache import schema
 from .storage import columns,relation
+
+_GOVERNED_INTENT = ContextVar('governed_trade_status_intent', default=None)
 
 
 class ApplyResult(dict):
@@ -48,22 +51,17 @@ def _copy(cur,name,spec,rows):
     cur.copy_expert(sql.SQL('COPY {} ({}) FROM STDIN').format(sql.Identifier(name),sql.SQL(',').join(sql.Identifier(n) for n in columns(spec))),buf)
 
 
-def _assert_not_retired(db, spec, state=None):
-    if spec.name != 'trade_status_daily':return
-    active = state.ledger_get('suspension_retirement','active') if state is not None else None
-    if state is None:
-        import sqlite3
-        path = getattr(db.settings,'state_dir',None)
-        if path is not None and (path/'tasks.sqlite3').exists():
-            with sqlite3.connect((path/'tasks.sqlite3').as_uri()+'?mode=ro',uri=True) as connection:
-                active = connection.execute("SELECT 1 FROM ledger WHERE table_name='suspension_retirement' AND row_key='active'").fetchone()
-    if active:
-        from .commit_protocol import NeedsReconciliation
-        raise NeedsReconciliation('trade_status_daily 已退役为只读兼容表；旧任务写入或回退需先按归档恢复流程处理')
+def _assert_not_retired(db, spec, state=None, comparison=None):
+    if spec.name not in {'trade_status_daily', 'trade_status_context'}:return
+    capability = _GOVERNED_INTENT.get()
+    if comparison is not None and capability is not None and capability[0] is db and capability[1] is comparison:
+        return
+    from .commit_protocol import NeedsReconciliation
+    raise NeedsReconciliation('旧交易状态写入路径已退役；新版事实只能由已校验的交易状态导入流程写入或回退')
 
 
 def pg_apply(db,spec,comparison):
-    _assert_not_retired(db,spec)
+    _assert_not_retired(db,spec,comparison=comparison)
     from psycopg2.extras import RealDictCursor
     with db.connect() as conn,conn.cursor(cursor_factory=RealDictCursor) as cur:
         target=relation(db.settings,spec.name)
@@ -112,7 +110,7 @@ def _ch_check(db,spec,stage,deleted=False,table=None,rows=None):
 
 
 def ch_apply(db,state,job,batch,spec,comparison,inverse=False):
-    _assert_not_retired(db,spec,state)
+    _assert_not_retired(db,spec,state,comparison)
     with db.write_window('pipeline:'+job):
         actual=layout(db,spec.name)
         live_partition(db,spec,actual=actual)

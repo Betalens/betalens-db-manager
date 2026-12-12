@@ -188,14 +188,16 @@ class ClickHouse:
 
     def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, *, filters: dict | None = None) -> dict:
         spec = canonical(name); conditions = []
+        if name == 'trade_status_daily':conditions.append("asset_type='stock'")
         for key,value in (filters or {}).items():
             if key not in {'export_id','forecast_year','organization','sheet_name'} or key not in columns(spec):raise ValueError('不支持的查询筛选字段')
             conditions.append(f'`{key}`={self._literal(value)}')
         offset = int(after or 0)
         if offset < 0: raise ValueError("分页位置无效")
         if code and "security_code" in columns(spec): conditions.append(f"`security_code`={self._literal(code)}")
-        if start and "event_date" in columns(spec): conditions.append(f"`event_date` >= {self._literal(parse_date(start))}")
-        if end and "event_date" in columns(spec): conditions.append(f"`event_date` <= {self._literal(parse_date(end))}")
+        date_field = 'trade_date' if name == 'trade_status_daily' else 'event_date'
+        if start and date_field in columns(spec): conditions.append(f'`{date_field}` >= {self._literal(parse_date(start))}')
+        if end and date_field in columns(spec): conditions.append(f'`{date_field}` <= {self._literal(parse_date(end))}')
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         query = f"SELECT * FROM {self.table(name)} FINAL{where} ORDER BY ({','.join('`'+k+'`' for k in spec.keys)}) LIMIT {max(1,min(limit,1000))+1} OFFSET {offset} FORMAT JSONEachRow"
         rows = [typed(spec, row) for row in self._json_rows(self.execute(query))]; size = max(1, min(limit,1000))
@@ -223,7 +225,8 @@ class ClickHouse:
         spec=canonical(name);names=columns(spec)
         asset="coalesce(asset_type,'')" if 'asset_type' in names else "''"
         code="coalesce(security_code,'')" if 'security_code' in names else "''"
-        dates="minOrNull(event_date) AS first_event_date,maxOrNull(event_date) AS last_event_date" if 'event_date' in names else "NULL AS first_event_date,NULL AS last_event_date"
+        field='trade_date' if name=='trade_status_daily' else 'event_date'
+        dates=f'minOrNull(`{field}`) AS first_event_date,maxOrNull(`{field}`) AS last_event_date' if field in names else 'NULL AS first_event_date,NULL AS last_event_date'
         scoped=codes is not None and 'security_code' in names
         if scoped and not codes:return []
         condition='security_code IN ('+','.join(self._literal(c) for c in sorted(codes))+')' if scoped else ''

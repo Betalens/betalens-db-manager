@@ -74,7 +74,7 @@ def _cleanup(service, job, dry_run, exclude_jobs=()):
         # Published reference manifests depend on their complete source-query
         # archive. Retain all reference families, including revoked revisions,
         # and protect any ordinary-task files borrowed by their slices below.
-        blocked.update(roots.get(identity) for identity,row in jobs.items() if row['revision']=='reference-v1')
+        blocked.update(roots.get(identity) for identity,row in jobs.items() if row['revision'] in {'reference-v1','trade-status-v1'})
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'pipeline_units' in tables:
             blocked.update(roots.get(r[0]) for r in conn.execute(

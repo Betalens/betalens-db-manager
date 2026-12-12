@@ -7,6 +7,7 @@ is the sole visibility gate.  The physical keys always retain the revision.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -273,7 +274,12 @@ class ReferenceStore:
 
     def _control(self, conn=None,scope_ids=None,revision_ids=None,request=None):
         if scope_ids is not None:
-            selected=self._rows(METADATA['reference_scope'],conn,selection=('scope_id',scope_ids))
+            # This first lookup discovers competing revisions only. Their full
+            # manifests, including every scope payload, are read and validated
+            # below. Avoid transferring large monthly evidence twice.
+            identity_spec=replace(METADATA['reference_scope'],fields=tuple(
+                f for f in METADATA['reference_scope'].fields if f['name'] in {'scope_id','revision_id'}))
+            selected=self._rows(identity_spec,conn,selection=('scope_id',scope_ids))
             revision_ids=set(revision_ids or ())|{r['revision_id'] for r in selected}
         def payloads(name):
             spec = METADATA[name]
@@ -361,19 +367,35 @@ class ReferenceStore:
                 result.append(payload)
         return result
 
-    def _valid_heads(self, revisions, scopes, events, conn=None):
+    def _valid_heads(self, revisions, scopes, events, conn=None, *, latest_only=False):
         published = {e['revision_id'] for e in events if e['event_type'] == 'publish'}
         revoked = {e['revision_id'] for e in events if e['event_type'] == 'revoke'}
-        verification = [self._verify(r['revision_id'], conn, control=(revisions, scopes, events))
-                        for r in revisions if r['revision_id'] in published - revoked]
         by_id = {r['revision_id']: r for r in revisions}
-        for result in verification:
-            revision = by_id[result['revision_id']]
+        def verify_one(rid):
+            result = self._verify(rid, conn, control=(revisions, scopes, events))
+            revision = by_id[rid]
             credentials = [e for e in events if e['revision_id'] == revision['revision_id'] and e['event_type'] == 'publish']
             if any(e.get('manifest_hash') != revision['manifest_hash'] or e.get('scope_ids') != revision['scope_ids']
                    or (e.get('revision_hash') and e['revision_hash']!=digest(revision)) for e in credentials):
                 result['verified'] = False
                 result['errors'].append('发布凭证与修订清单不一致')
+            return result
+        if latest_only:
+            # Independent monthly scopes need only their latest authenticated
+            # candidates. Fully verify each selected revision; on any failure,
+            # verify the predecessor before exposing it. No cached trust or
+            # partial row verification is used. Audit and publication retain
+            # the exhaustive path, including dependency-bearing revisions.
+            verification=[]; checked=set(); invalid=set()
+            while True:
+                current=publication_heads([r for r in revisions if r['revision_id'] not in invalid],scopes,events)
+                pending=set(current.values())-checked
+                if not pending:return current,verification
+                for rid in sorted(pending):
+                    result=verify_one(rid);verification.append(result);checked.add(rid)
+                    if not result['verified']:invalid.add(rid)
+        verification = [verify_one(r['revision_id']) for r in revisions
+                        if r['revision_id'] in published - revoked]
         invalid = {v['revision_id'] for v in verification if not v['verified']}
         current = publication_heads([r for r in revisions if r['revision_id'] not in invalid], scopes, events)
         return current, verification
@@ -392,6 +414,9 @@ class ReferenceStore:
         module = revision.get('module')
         if module not in MODULE_TABLE:
             raise ValueError('未知业务模块: ' + str(module))
+        if module in {'trading_events','trade_status'}:
+            from .trade_status_rules import validate_scopes
+            validate_scopes(module, scopes)
         for key in ('revision_id', 'import_task_id', 'attempt_id', 'mapping_version', 'source_id', 'downloaded_at'):
             if not revision.get(key):
                 raise ValueError('缺少修订字段: ' + key)
@@ -561,12 +586,18 @@ class ReferenceStore:
 
     def publish(self, revision_id, expected_heads):
         with self._write('publish:' + revision_id) as conn:
-            selected,_,_=self._control(conn,revision_ids=[revision_id])
+            selected,candidate_scopes,_=self._control(conn,revision_ids=[revision_id])
             candidate=next((r for r in selected if r['revision_id']==revision_id),{})
             request={**candidate.get('request',{}),'modules':['suspension']} if 'evidence_pool' in candidate else None
             scoped_industry = (candidate.get('module') == 'industry' and
                 candidate.get('quality_correction',{}).get('policy') == 'sw2014-unversioned-endpoint-quality-correction-v1')
-            if candidate.get('format') == 'suspension-market-day-v3' or scoped_industry:
+            independent_scope = (candidate.get('module') in {'calendar','industry','trading_events','trade_status'} and
+                not any(s.get('dependencies') for s in candidate_scopes))
+            # Exact scopes identify all competing revisions. _control loads each
+            # selected revision in full, so its manifest/readback checks remain
+            # complete without loading unrelated historical reference domains.
+            # Explicit dependencies retain the existing cross-domain path.
+            if candidate.get('format') == 'suspension-market-day-v3' or scoped_industry or independent_scope:
                 revisions, scopes, events = self._control(conn,scope_ids=candidate['scope_ids'],revision_ids=[revision_id])
                 if scoped_industry and any(s.get('dependencies') for s in scopes if s['revision_id']==revision_id):
                     raise ValueError('行业质量纠正不得隐式跨范围引用依赖')
@@ -640,7 +671,10 @@ class ReferenceStore:
 
     def _snapshot(self, audit=False, conn=None,scope_ids=None,request=None):
         revisions, scopes, events = self._control(conn,scope_ids=scope_ids,request=request)
-        current, verification = self._valid_heads(revisions, scopes, events, conn)
+        independent_months=(not audit and scope_ids is not None and bool(revisions)
+            and all(r['module'] in {'trade_status','trading_events'} and len(r['scope_ids'])==1 for r in revisions)
+            and not any(s.get('dependencies') for s in scopes))
+        current, verification = self._valid_heads(revisions, scopes, events, conn,latest_only=independent_months)
         invalid = {v['revision_id'] for v in verification if not v['verified']}
         if not audit:
             scopes = [s for s in scopes if current.get(s['scope_id']) == s['revision_id']]

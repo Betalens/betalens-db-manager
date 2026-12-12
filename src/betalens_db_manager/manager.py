@@ -78,6 +78,11 @@ class DatabaseManagerService(ManagerKernel):
     def _job(self,job,validate=False,*,metadata_only=False):
         item=self.state.job(job,metadata_only=True) if metadata_only else self.state.job(job)
         if item['target']!=self.settings.fingerprint:raise ValueError('任务属于其他数据库配置，请使用原目标或创建新任务')
+        if item['plan'].get('revision')=='trade-status-v1':
+            if validate:
+                from .trade_status_workflow import validate_task
+                validate_task(self,item)
+            return item
         if item['plan'].get('revision')=='analyst-excel-v1':
             if validate:
                 from .analyst_files import validate_task
@@ -202,6 +207,12 @@ class DatabaseManagerService(ManagerKernel):
         return result
 
     def compile(self,request):
+        selected=request.get('tables') or ([request['table']] if request.get('table') else [])
+        if 'trade_status_context' in selected:
+            raise ValueError('trade_status_context 由 trade_status_daily 导入流程生成，请更新每日交易状态')
+        if 'trade_status_daily' in selected:
+            from .trade_status_workflow import compile_plan
+            return compile_plan(self,request)
         from .pipeline_options import PLANNING_SEED
         if not PLANNING_SEED.get():
             from .execution_policy import LegacyPipelineError
@@ -299,8 +310,9 @@ class DatabaseManagerService(ManagerKernel):
 
     def plan(self,request):
         selected=request.get('tables') or ([request['table']] if request.get('table') else [])
-        if 'trade_status_daily' in selected and self.state.ledger_get('suspension_retirement','active'):
-            raise ValueError('trade_status_daily 已退役为只读兼容表；请使用 suspension market_day 更新模式')
+        if 'trade_status_daily' in selected:
+            from .trade_status_workflow import TradeStatusWorkflow
+            return TradeStatusWorkflow(self).plan(request)
         if request.get('modules'):
             from .reference_service import ReferenceWorkflow
             return ReferenceWorkflow(self).plan(request)

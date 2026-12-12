@@ -42,6 +42,14 @@ class TableRegistry:
     def validate(self,value):
         if not isinstance(value,dict):raise ValueError('表定义必须是对象')
         value=copy.deepcopy(value);name=identifier(value.get('name'))
+        if name in {'trade_status_daily', 'trade_status_context'}:
+            from .trade_status_facts import DAILY, CONTEXT
+            # These import-owned facts deliberately exclude the generic
+            # per-row evidence fields. Old local YAML upgrades on refresh.
+            spec = DAILY if name == DAILY.name else CONTEXT
+            value = definition(spec)
+            value['version'] = digest(value)
+            return value
         if name in {'meta_table','meta_column','import_task','import_row_audit','import_target_status','dataset_coverage'} or name.startswith(('meta_','import_')):raise ValueError('表名属于管理元数据保留名称')
         for key in ('zh_name','description','grain'):
             if not isinstance(value.get(key),str) or not value[key].strip():raise ValueError('需要填写文本 '+key)

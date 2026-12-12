@@ -214,6 +214,9 @@ class Postgres:
             if spec.name in {'market_daily_raw','market_daily_post_adjusted'} and 'trade_date' in columns(spec):
                 cur.execute(sql.SQL('CREATE INDEX IF NOT EXISTS {} ON {} (security_code,trade_date)').format(
                     sql.Identifier(spec.name+'_security_date_idx'),relation(self.settings,spec.name)))
+        if spec.name == 'trade_status_daily':
+            cur.execute(sql.SQL('CREATE INDEX IF NOT EXISTS {} ON {} (trade_date)').format(
+                sql.Identifier('trade_status_daily_trade_date_idx'),relation(self.settings,spec.name)))
 
     def install(self, expected: str | None = None, specs=None):
         plan = self.schema_plan()
@@ -301,12 +304,15 @@ class Postgres:
     def query(self, name: str, code: str | None = None, start: str | None = None, end: str | None = None, limit: int = 100, after: str | None = None, *, filters: dict | None = None) -> dict:
         spec = canonical(name)
         conditions, params = [], []
+        if name == 'trade_status_daily':
+            conditions.append(sql.SQL('asset_type=%s'));params.append('stock')
         for key,value in (filters or {}).items():
             if key not in {'export_id','forecast_year','organization','sheet_name'} or key not in columns(spec):raise ValueError('不支持的查询筛选字段')
             conditions.append(sql.SQL('{}=%s').format(sql.Identifier(key)));params.append(value)
         if code and "security_code" in columns(spec): conditions.append(sql.SQL("security_code=%s")); params.append(code)
-        if start and "event_date" in columns(spec): conditions.append(sql.SQL("event_date >= %s")); params.append(parse_date(start))
-        if end and "event_date" in columns(spec): conditions.append(sql.SQL("event_date <= %s")); params.append(parse_date(end))
+        date_field = 'trade_date' if name == 'trade_status_daily' else 'event_date'
+        if start and date_field in columns(spec): conditions.append(sql.SQL('{} >= %s').format(sql.Identifier(date_field))); params.append(parse_date(start))
+        if end and date_field in columns(spec): conditions.append(sql.SQL('{} <= %s').format(sql.Identifier(date_field))); params.append(parse_date(end))
         offset = int(after or 0)
         if offset < 0: raise ValueError("分页位置无效")
         where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions) if conditions else sql.SQL("")
@@ -349,7 +355,8 @@ class Postgres:
         spec=canonical(name);names=columns(spec)
         asset=sql.SQL("coalesce(asset_type,'')") if 'asset_type' in names else sql.SQL("''::text")
         code=sql.SQL("coalesce(security_code,'')") if 'security_code' in names else sql.SQL("''::text")
-        dates=sql.SQL('min(event_date),max(event_date)') if 'event_date' in names else sql.SQL('NULL::date,NULL::date')
+        field='trade_date' if name=='trade_status_daily' else 'event_date'
+        dates=sql.SQL('min({}),max({})').format(sql.Identifier(field),sql.Identifier(field)) if field in names else sql.SQL('NULL::date,NULL::date')
         scoped=codes is not None and 'security_code' in names
         if scoped and not codes:return []
         where=sql.SQL(' WHERE security_code=ANY(%s)') if scoped else sql.SQL('')

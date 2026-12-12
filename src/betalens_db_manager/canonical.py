@@ -120,12 +120,6 @@ _TABLES = [
     ), ("exchange", "trade_date")),
     CanonicalTable("market_daily_raw", "原始日频行情", "股票、基金和指数的未复权日频宽表", "资产和交易日一行", tuple(MARKET_FIELDS), ("asset_type", "security_code", "trade_date")),
     CanonicalTable("market_daily_post_adjusted", "后复权日频行情", "保存价格后复权值和复权计算依据的日频宽表", "资产和交易日一行", tuple(MARKET_FIELDS), ("asset_type", "security_code", "trade_date")),
-    CanonicalTable("trade_status_daily", "每日可交易状态", "证券在每个交易日的可交易状态及来源可信度", "资产和交易日一行", (
-        _f("asset_type", "text", "资产类型", nullable=False), _f("security_code", "text", "证券代码", nullable=False),
-        _f("trade_date", "date", "交易日期", nullable=False), _f("is_tradable", "integer", "是否可交易"),
-        _f("status_code", "text", "状态代码"), _f("status_name", "text", "状态名称"), _f("status_source", "text", "状态来源", nullable=False),
-        _f("confidence", "text", "状态可信度", nullable=False), *COMMON_DAILY,
-    ), ("asset_type", "security_code", "trade_date")),
     CanonicalTable("industry_scheme_dim", "行业分类体系", "申万、中信等行业分类体系", "每个分类体系一行", (
         _f("scheme_code", "text", "体系代码", nullable=False), _f("scheme_name", "text", "体系名称", nullable=False),
         _f("description", "text", "说明"), _f("source_name", "text", "数据来源", nullable=False),
@@ -222,6 +216,9 @@ def builtin_catalog() -> dict[str, CanonicalTable]:
         for field in spec.fields:
             identifier(field["name"])
         result[spec.name] = spec
+    from .trade_status_facts import DAILY, CONTEXT
+    result[DAILY.name] = DAILY
+    result[CONTEXT.name] = CONTEXT
     from .catalog import load_catalog
     catalog = load_catalog()
     financial = result["fundamental_periodic"]

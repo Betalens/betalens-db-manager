@@ -15,7 +15,7 @@ def test_derived_tables_reuse_one_source_conversion_and_keep_adjustment(tmp_path
     import betalens_db_manager.manager as module
     service=manager(tmp_path)
     monkeypatch.setattr(service,'_calendar',lambda:[])
-    job=service.plan({'tables':['market_daily_raw','market_daily_post_adjusted','trade_status_daily'],
+    job=service.plan({'tables':['market_daily_raw','market_daily_post_adjusted'],
         'source_id':'tushare','endpoints':['daily','adj_factor'],'asset_types':['stock'],
         'codes':['000001.SZ'],'start_date':'2026-10-20','end_date':'2026-10-20'})
     examples={

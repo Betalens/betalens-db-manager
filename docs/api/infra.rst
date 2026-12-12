@@ -86,6 +86,12 @@ Python 入口
 网页操作通常返回队列编号；HTTP 200 不代表数据已写入或业务完整。
 ``/api/jobs`` 与 ``/api/tasks`` 共用旧任务存储。参考任务使用下一节专用路由。
 
+交易状态查询 ``GET /api/query/trade_status_daily`` 直接读取导入校验后的新版每日表，
+支持 target/code/start/end/limit/after，start/end 按 trade_date 过滤。
+返回七列最小事实和 ``trusted_only=true``，不加载版本快照或查询结果缓存。
+``GET /api/query/trade_status_context`` 按 code 查询证券生命周期及暂停上市事件。
+完整证据及历史版本接口用于导入审计，业务读取不依赖这些接口。
+
 参考表与完整性检查
 ------------------
 
@@ -104,10 +110,10 @@ Python 入口
      - 明确范围检查；返回 ``results[target].rows/summary/complete``。
    * - GET
      - ``/api/reference/tables``
-     - 表列、物理键、逻辑键、映射、可信范围及历史行数。
+     - 表列、物理键、逻辑键、映射及部署信息；不扫描历史数据。``coverage_checked=false``，覆盖计数及日期为 ``null``。
    * - POST
      - ``/api/reference/schema/preview``
-     - 输入 ``targets``；返回六张业务/元数据表的 create-only DDL 和 ``token``。
+     - 输入 ``targets``；返回参考业务版本表与发布元数据表的 create-only DDL 和 ``token``。
    * - POST
      - ``/api/reference/schema/apply``
      - 输入 ``token``、可选同一 ``targets``；分别创建及检查结构，不迁移旧表。

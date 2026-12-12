@@ -546,6 +546,10 @@ class Pipeline:
         if item['plan'].get('pipeline_version')!=2:raise ValueError('该任务不属于新管线')
         if item['status'] in {'rolled_back','partially_rolled_back','completed'}:raise ValueError('结束或回退的任务不可重新启动')
         if item['plan'].get('pipeline_parent'):raise ValueError('内部批次只能由父任务调度')
+        if item['plan'].get('revision')=='trade-status-v1':
+            from .trade_status_workflow import TradeStatusWorkflow
+            TradeStatusWorkflow(self.s).run(item)
+            return self.detail(job)
         if item['plan'].get('revision')=='reference-v1':return self._run_reference(item,commit)
         if item['plan'].get('revision') in {'file-v2','analyst-excel-v1'}:
             from .pipeline_file import run_file
@@ -703,6 +707,9 @@ class Pipeline:
         self.s.state.ensure_execution(job)
         item=self.s._job(job);targets=targets or item['plan']['request']['targets']
         if not isinstance(targets,list) or not targets or set(targets)-set(item['plan']['request']['targets']):raise ValueError('回退目标无效')
+        if item['plan']['revision']=='trade-status-v1':
+            from .trade_status_workflow import TradeStatusWorkflow
+            return TradeStatusWorkflow(self.s).rollback(job,targets)
         if item['plan']['revision']=='reference-v1':
             from .reference_service import ReferenceWorkflow
             return ReferenceWorkflow(self.s).revoke(job,targets)
